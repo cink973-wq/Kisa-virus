@@ -1,61 +1,48 @@
-name: Build APK
+name: Build Kisa APK
 
-# Собирает Android-версию «Киса и Илья» (файл «Kiss and Ilya.apk»).
-# Запускается при каждом push и вручную (Actions -> Build APK -> Run workflow). Результат — раздел Artifacts внизу страницы запуска.
-on:
-  push:
+'on':
   workflow_dispatch:
-
-permissions:
-  contents: write
+  push:
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Find the project folder (unpack the zip if the repo contains it as a file)
-        run: |
-          find_proj() { grep -rl --include=build.gradle "com.kissandilya.proto" . 2>/dev/null | grep -v '^./.git/' | head -1; }
-          FOUND=$(find_proj)
-          if [ -z "$FOUND" ]; then
-            echo "settings.gradle не найден — ищу zip-архив с проектом"
-            mkdir -p "$GITHUB_WORKSPACE/unpacked"
-            for Z in $(find . -maxdepth 4 -path ./.git -prune -o -iname '*.zip' -print); do
-              echo "unzip $Z"; unzip -oq "$Z" -d "$GITHUB_WORKSPACE/unpacked" || true
-            done
-            FOUND=$(find_proj)
-          fi
-          if [ -z "$FOUND" ]; then echo "В репозитории нет проекта «Киса и Илья» (app/build.gradle)."; ls -la; exit 1; fi
-          PROJ=$(cd "$(dirname "$FOUND")/.." && pwd)
-          echo "Project folder: $PROJ"
-          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
-
-      - name: Pick up patches (.kipatch) into the "for dlc" folder
-        run: |
-          mkdir -p "$PROJ/for dlc"
-          find "$GITHUB_WORKSPACE" -path '*/.git' -prune -o -iname '*.kipatch' -print | while IFS= read -r P; do
-            case "$P" in "$PROJ/for dlc/"*) ;; *) echo "patch: $P"; [ -e "$PROJ/for dlc/$(basename "$P")" ] || cp "$P" "$PROJ/for dlc/" ;; esac
-          done
-          ls -la "$PROJ/for dlc"
-
-      - uses: actions/setup-java@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.9'
 
-      - name: Build debug APK
-        working-directory: ${{ env.PROJ }}
-        run: gradle assembleDebug --no-daemon
+      - name: Find Android project and build APK
+        shell: bash
+        run: |
+          SETTINGS_FILE="$(find . -name settings.gradle -not -path '*/.gradle/*' -print -quit)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: Не найден settings.gradle. Проверь, что папка Android-проекта загружена в репозиторий."
+            exit 1
+          fi
 
-      - name: Publish APK to a Release (квота артефактов не нужна)
-        uses: softprops/action-gh-release@v2
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project found in: $PROJECT_DIR"
+
+          gradle -p "$PROJECT_DIR" assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: apk-${{ github.run_number }}
-          name: APK сборка ${{ github.run_number }}
-          files: ${{ env.PROJ }}/app/build/outputs/apk/debug/*.apk
+          name: KISA-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
